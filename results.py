@@ -355,14 +355,15 @@ def state(e):
 def _period_text(b):
     t = _fold(f"{b.get('pick')} {b.get('market') or ''}")
     sp = _fold(b.get("sport"))
-    m = re.search(r"\b([1-4])(st|nd|rd|th)? ?(period\w*|kelin\w*)\b|\b(pirm|antr|trec|ketvirt)\w* (period\w*|kelin\w*)\b", t)
+    m = re.search(r"\b([1-4])(st|nd|rd|th|[\s-]+[a-z]{1,5})? ?(period\w*|kelin\w*)\b|"
+                  r"\b(pirm|antr|trec|ketvirt)\w* (period\w*|kelin\w*)\b", t)
     if m and (sp in ("hockey", "basketball") or re.search(r"period", t)):
         n = m.group(1) or {"pirm": "1", "antr": "2", "trec": "3", "ketvirt": "4"}[m.group(4)]
         return f"q{n}"                                  # ledo ritulio periodas / krepšinio kėlinys (ketvirtis)
-    if re.search(r"\b(1st half|first half|1h|1 half|half ?time|ht|pirm\w* kelin\w*|1 kelin\w*|i kelin\w*|"
+    if re.search(r"\b(1st half|first half|1h|1 half|half ?time|ht|pirm\w* kelin\w*|1([\s-]+[a-z]{1,5})? kelin\w*|i kelin\w*|"
                  r"pirm\w* puse\w*|1 puse\w*)\b", t):
         return "h1"
-    if re.search(r"\b(2nd half|second half|2h|antr\w* kelin\w*|2 kelin\w*|ii kelin\w*|antr\w* puse\w*)\b", t):
+    if re.search(r"\b(2nd half|second half|2h|antr\w* kelin\w*|2([\s-]+[a-z]{1,5})? kelin\w*|ii kelin\w*|antr\w* puse\w*)\b", t):
         return "h2"
     m = re.search(r"\b([1-4])(st|nd|rd|th)? (quarter|q|kelinys|ketvirtis)\b|\bq([1-4])\b", t)
     if m:

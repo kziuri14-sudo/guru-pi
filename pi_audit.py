@@ -685,6 +685,19 @@ class Auditor:
             if self.d.get("settle_ver", 0) < 23:
                 self.d["settle_ver"] = 23
             self.d["settle_ver_24"] = True
+        if not self.d.get("period_fix_1"):           # „1-ą kėlinį“ buvo vertinta pagal visas rungtynes – perskaičiuojam
+            n = 0
+            for b in self.d["bets"]:
+                bad = [l for l in b["legs"] if l.get("status") in ("won", "lost", "push") and
+                       re.search(r"(?i)\d\s*-\s*\w{1,5}\s*k[ėe]lin", str(l.get("pick") or "")) and
+                       not re.search(r"k[ėe]linys|\(q\d|\(h\d", str(l.get("detail") or ""))]
+                for l in bad:
+                    l["status"], l["detail"], l["tries"] = "pending", None, 0
+                if bad:
+                    b["status"], b["tries"], b["next"] = "pending", 0, 0
+                    b.pop("vf", None)
+                    n += 1
+            self.d["period_fix_1"] = n or -1
         if self.d.get("dup_ver", 0) < 1:              # kanalo įrašų kopijos jo diskusijų grupėje – išmetam (dvigubas skaičiavimas)
             ch = {}
             for b in self.d["bets"]:

@@ -171,6 +171,8 @@ def btts_no_and_implausible_totals():
         assert st(R.evaluate({"home": "Bayern Munich", "away": "Koln", "side": "BTTS", "pick": p}, e)) == "won", p
     assert R.evaluate({"home": "Bayern Munich", "away": "Koln", "side": "Over", "line": 174, "pick": "Daugiau 174"},
                       e)[0] is None                     # 174 įvarčių – ne tos rungtynės
+    for p, want in (("Sabah laimės 1-ą kėlinį", "h1"), ("2-ajame kėlinyje daugiau 1.5", "h2"), ("Over 2.5", "ft")):
+        assert R._period_text({"pick": p, "sport": "soccer"}) == want, p
     b = ev("Beşiktaş", "Real Madrid", 83, 79, "basketball", datetime(2026, 11, 18, 19))
     r = R.evaluate({"home": "Besiktas", "side": "Over", "line": 179.5, "team": "Besiktas",
                     "pick": "Besiktas total over 179.5", "sport": "basketball"}, b)
