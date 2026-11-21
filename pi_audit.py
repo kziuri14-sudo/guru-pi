@@ -1341,7 +1341,34 @@ Jei tekste atsakymo nėra – {{"found": false}}.
         if len(e) > 30:
             e.pop(min(e, key=e.get))
 
+    async def recheck_missed(self):
+        """Vienkartinai: šiandien praleistos kuponų nuotraukos (statymo nerasta) – grąžinam į eilę antram žvilgsniui."""
+        if self.d.get("miss_rerun"):
+            return
+        self.d["miss_rerun"] = True
+        for cid, cs in list((self.d.get("cstat") or {}).items()):
+            ids = [int(m[0]) for m in cs.get("miss") or [] if len(m) >= 6 and m[4] and not (cid, int(m[0])) in self._keys]
+            if not ids:
+                continue
+            try:
+                msgs = await self.client.get_messages(int(cid), ids=ids)
+            except Exception:
+                continue
+            new = []
+            for m in msgs or []:
+                if not m:
+                    continue
+                self.db.execute("DELETE FROM done WHERE c=? AND id=?", (cid, m.id))
+                q = self._keep(m, cid)
+                if q:
+                    new.append(q)
+            if new:
+                self._insert(new)
+                self.log.info("🔁 %s: %d kuponų – dar kartą", self.d["chats"].get(cid), len(new))
+        self.db.commit()
+
     async def analyze_some(self, n=3):
+        await self.recheck_missed()
         if not self._ocr:
             self._ocr = await asyncio.to_thread(ocr_ready, self.log)
         for _ in range(n):
@@ -1413,7 +1440,31 @@ Jei tekste atsakymo nėra – {{"found": false}}.
                 self._trace(items, res, imgs)
             except Exception:
                 pass
+            got = set()
+            for m_ in (res.get("msgs") or []):
+                try:
+                    if m_.get("bets"):
+                        got.add(int(m_.get("n")))
+                except Exception:
+                    pass
             self._take(items, res)
+            # Antras žvilgsnis: kupono nuotrauka, kurioje pakete statymo „nerado“ – tikrinam atskirai (paketuose
+            # su daug nuotraukų modelis kartais praleidžia kuponą).
+            solo = [i for i in sorted(imgs) if i not in got and len(items) > 1][:3]
+            for i in solo:
+                if not self._gem_ok():
+                    break
+                it = items[i - 1]
+                one = [it]
+                self.d["ai_used"] += 1
+                prompt = PROMPT_BATCH.format(kind=kind, chat=chat,
+                                             msgs=f"[1] {it[2][:10]} {it[2][11:16]}{(' ' + it[6] + ':') if it[6] else ':'}"
+                                                  f" {(it[3] or '(be teksto)')[:1200]}")
+                r1 = await asyncio.to_thread(self._gemini, prompt, [(1, imgs[i])])
+                if isinstance(r1, dict) and any((m_.get("bets") for m_ in r1.get("msgs") or [])):
+                    self.d["solo_found"] = self.d.get("solo_found", 0) + 1
+                    self._take(one, r1)
+                await asyncio.sleep(1)
             await asyncio.sleep(2)
 
     notify = None                                         # pi_guru priskiria ntfy siuntimą
