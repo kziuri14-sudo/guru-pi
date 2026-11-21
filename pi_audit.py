@@ -698,6 +698,21 @@ class Auditor:
                     b.pop("vf", None)
                     n += 1
             self.d["period_fix_1"] = n or -1
+        if self.d.get("dup_ver", 0) < 2:              # tas pats kuponas du kartus iš to paties žmogaus per 30 min.
+            keep, seen = [], []
+            for b in self.d["bets"]:
+                k = (b["c"], str(b.get("u") or ""), self._legkey(b["legs"]))
+                try:
+                    tb = datetime.fromisoformat(str(b["t"])[:16])
+                except Exception:
+                    keep.append(b)
+                    continue
+                if any(k == k2 and abs((tb - t2).total_seconds()) <= 1800 for k2, t2 in seen[-400:]):
+                    continue
+                seen.append((k, tb))
+                keep.append(b)
+            self.d["dups_removed_2"] = len(self.d["bets"]) - len(keep)
+            self.d["bets"] = keep
         if self.d.get("dup_ver", 0) < 1:              # kanalo įrašų kopijos jo diskusijų grupėje – išmetam (dvigubas skaičiavimas)
             ch = {}
             for b in self.d["bets"]:
@@ -720,6 +735,7 @@ class Auditor:
             self.d["dups_removed"] = len(self.d["bets"]) - len(keep)
             self.d["bets"] = keep
             self.d["dup_ver"] = 1
+        self.d["dup_ver"] = max(self.d.get("dup_ver", 0), 2)
         if self.d.get("settle_ver", 0) < 23:          # panašūs pavadinimai, UniqueTMA, e-futbolas, rankinis – nerastus iš naujo
             for b in self.d["bets"]:
                 if b["status"] not in ("unknown", "pending") or b.get("by_group"):
@@ -892,6 +908,28 @@ class Auditor:
         if self.d["kind"].get(cid) == "group":          # pokalbių grupė – kas parašė (narys)
             q["u"], q["un"] = m.sender_id, _who(m)
         return q
+
+    @staticmethod
+    def _legkey(legs):
+        return frozenset((_n(str(l.get("home")))[:12], _n(str(l.get("pick")))[:30]) for l in legs)
+
+    def _same_recent(self, cid, u, t, legs):
+        try:
+            t0 = datetime.fromisoformat(str(t)[:16])
+        except Exception:
+            return False
+        k = self._legkey(legs)
+        for b in reversed(self.d["bets"][-300:]):
+            if b["c"] != cid or str(b.get("u") or "") != str(u or ""):
+                continue
+            try:
+                if abs((datetime.fromisoformat(str(b["t"])[:16]) - t0).total_seconds()) > 1800:
+                    continue
+            except Exception:
+                continue
+            if self._legkey(b["legs"]) == k:
+                return True
+        return False
 
     def _from_tracked_channel(self, m, cid):
         ids = []
@@ -1685,6 +1723,8 @@ Jei tekste atsakymo nėra – {{"found": false}}.
                              "women": b.get("women") if isinstance(b.get("women"), bool) else None,
                              "subject": b.get("player") or None,
                              "kickoff": kick, "created": created, "status": "pending"})
+            if legs and self._same_recent(cid, u, t, legs):
+                legs = []                                 # tas pats kuponas antrą kartą (nuotrauka + tekstas) – neskaičiuojam
             if legs:
                 combo = len(legs) > 1
                 odds = m.get("total_odds") if combo else legs[0].get("odds")
