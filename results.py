@@ -135,7 +135,7 @@ def marks(name):
     m = {"u" + x for x in re.findall(r" (?:u|sub|under) ?(\d{2}) ", t)}
     if re.search(r" (?:youth|juniors?|jaunimas|primavera|academy) ", t):
         m.add("youth")
-    if re.search(r" (?:res|reserves?|reserva|ii|b|2|jong) ", t):
+    if re.search(r" (?:res|reserves?|reserva|ii|b|2|jong|castilla|atletic|promesas|filial) ", t):
         m.add("res")
     return frozenset(m)
 
@@ -216,19 +216,33 @@ def find(b):
         if e2 is not None and not e2.get("_ended"):     # gal statymas būsimoms rungtynėms
             e = e2
     if e is None and b.get("home") and b.get("away"):
-        e = _one_team(b)                                 # varžovas pavadintas kitaip (pvz. „Körfez“ ↔ „Manisa BB“)
+        e = None                                         # „vienos komandos“ paieška išjungta: rasdavo ne tas rungtynes
+                                                         # (Olympiacos – Real Madrid ↔ Real Madrid Castilla, Bulls ↔ Jazz)
     return e
 
 
 def _one_team(b):
     """Viena komanda sutampa, kita – ne: imam tik jei tai VIENINTELĖS tos komandos rungtynės ±30 val. nuo paskelbimo
     ir prasidėjo ne anksčiau kaip 3 val. iki paskelbimo."""
+    sp = ls_sport(b)
+    try:
+        ln = float(b.get("line")) if b.get("line") is not None else None
+    except Exception:
+        ln = None
+    if not sp and b.get("side") in ("Over", "Under") and ln and ln >= 100:
+        sp = "basketball"                                 # 174 – krepšinio totalas
+    if not sp or not b.get("home") or not b.get("away"):
+        return None                                       # be sporto šakos rastų ką nors kita (Lions → ledo ritulys)
     out = []
     for keep in ("home", "away"):
-        nb = dict(b, away=None, home=b.get(keep))
-        e = _find(nb)
+        nb = dict(b, away=None, home=b.get(keep), sport=sp)
+        e = _find(nb, only_sport=True)
         if e is None or e.get("_ended"):
             continue
+        mine = e["_t1"] if not e.get("_swapped") else e["_t2"]
+        st_, mt_ = _ctoks(b.get(keep)), _ctoks(mine)
+        if not st_ or any(not _pm(t, mt_) for t in st_) or marks(b.get(keep)) != marks(mine):
+            continue                                      # „Zhejiang Guangsha Lions“ ≠ „GCK Lions“; Real Madrid ≠ Castilla
         created = datetime.fromisoformat(b.get("created", b["kickoff"]))
         if e["_start"] < created - timedelta(hours=3):
             continue
@@ -243,7 +257,7 @@ def _one_team(b):
     return dict(e, _swapped=sw, _league=f"{e['_league']} · varžovas LiveScore'e: {other}")
 
 
-def _find(b, ahead_h=30):
+def _find(b, ahead_h=30, only_sport=False):
     home, away = b.get("home") or "", b.get("away") or ""
     if not home:
         return None
@@ -255,7 +269,7 @@ def _find(b, ahead_h=30):
     sp = SPORT_OF.get(sraw)
     if not sp and (b.get("league") or "").upper() in ("NBA", "EUROLEAGUE", "LKL"):
         sp = "basketball"
-    sports = [sp] + [s for s in ALL if s != sp] if sp else list(ALL)
+    sports = ([sp] if only_sport else [sp] + [s for s in ALL if s != sp]) if sp else list(ALL)
     if ahead_h > 30:
         if not sp:
             return None
@@ -538,7 +552,9 @@ def evaluate(b, e):
 
     if side == "BTTS":
         both = hs > 0 and as_ > 0
-        yes = _fold(team or "yes") in ("yes", "taip", "") or "no" not in pick.split()
+        no = _fold(team or "") in ("no", "ne", "nein") or bool(re.search(r"(^|\s|-)(no|ne|nein|ng)(\s|$)", pick)) or \
+            bool(re.search(r"\bnepelnys|neimus|neives|not both|no goal", pick))
+        yes = not no
         return ("won" if both == yes else "lost"), f"rezultatas {shown}{extra}"
 
     if side == "Spread" and line is not None:
@@ -578,6 +594,9 @@ def evaluate(b, e):
             tm = None                                         # komandos totalas: „Team over 1.5“
             if team and _fold(team) not in ("", "total") and same(team, b.get("pick")):
                 tm = mine_home if mine_home is not None else None
+            if tm is not None and period == "ft" and (sp == "basketball" and line >= 130 or
+                                                      sp in ("soccer", "hockey") and line >= 6):
+                tm = None                                   # „Besiktas total over 179.5“ – tai rungtynių totalas
             if tm is None and sp == "basketball" and period == "ft" and 50 <= line < 110:
                 if b.get("team") and mine_home is not None:
                     tm = mine_home                      # vienos komandos totalas
@@ -592,6 +611,9 @@ def evaluate(b, e):
             else:
                 value = hs if tm else as_
                 label = f"{team} " + ("įvarčių" if sp in ("soccer", "hockey") else "taškų")
+        lim = {"soccer": 14, "hockey": 16}.get(sp)
+        if lim and line > lim:                              # 174 įvarčių nebūna – rastos ne tos rungtynės (krepšinis?)
+            return None, f"linija {line:g} netinka šiai sporto šakai ({sp}) – rastos ne tos rungtynės"
         res = "push" if value == line else ("won" if (value > line) == (side == "Over") else "lost")
         return res, f"{label}: {value:g} (linija {line:g}), {shown}{extra}"
 

@@ -150,11 +150,31 @@ def find_prefers_unfinished_and_mislabeled_opponent():
         b = {"home": "Kiorfez Basket", "away": "Galatasaray", "sport": "basketball", "side": "Win",
              "team": "Galatasaray", "pick": "Galatasaray Nugalėtojas (+OT)", "kickoff": "2026-11-14T11:31",
              "created": "2026-11-14T11:31"}
-        e = R.find(b)
-        assert e and e["_t1"] == "Manisa BB" and not e["_swapped"], e
-        assert st(R.evaluate(b, e)) == "lost"
+        assert R.find(b) is None          # varžovas kitu vardu – nebespėliojam (rasdavo ne tas rungtynes)
+        evs[("soccer", date(2026, 11, 20))] = [ev("Real Madrid Castilla", "Real Murcia", 0, 2, "soccer",
+                                                 datetime(2026, 11, 20, 19))]
+        evs[("basketball", date(2026, 11, 20))] = [ev("Utah Jazz", "San Antonio Spurs", 102, 110, "basketball",
+                                                     datetime(2026, 11, 20, 4))]
+        for h, a in (("Olympiacos", "Real Madrid"), ("Chicago Bulls", "San Antonio Spurs")):
+            assert R.find({"home": h, "away": a, "pick": h, "side": "Win", "team": h,
+                           "kickoff": "2026-11-20T15:00", "created": "2026-11-20T15:00"}) is None, (h, a)
     finally:
         R.day = old
+
+
+@test
+def btts_no_and_implausible_totals():
+    e = ev("Bayern Munich", "FC Cologne", 1, 1, "soccer", datetime(2026, 11, 20, 21, 30))
+    for p in ("No", "Ne", "BTTS - No", "NG"):
+        assert st(R.evaluate({"home": "Bayern Munich", "away": "Koln", "side": "BTTS", "pick": p}, e)) == "lost", p
+    for p in ("Taip", "Yes", "GG", "Abi komandos pelnys įvartį – Taip"):
+        assert st(R.evaluate({"home": "Bayern Munich", "away": "Koln", "side": "BTTS", "pick": p}, e)) == "won", p
+    assert R.evaluate({"home": "Bayern Munich", "away": "Koln", "side": "Over", "line": 174, "pick": "Daugiau 174"},
+                      e)[0] is None                     # 174 įvarčių – ne tos rungtynės
+    b = ev("Beşiktaş", "Real Madrid", 83, 79, "basketball", datetime(2026, 11, 18, 19))
+    r = R.evaluate({"home": "Besiktas", "side": "Over", "line": 179.5, "team": "Besiktas",
+                    "pick": "Besiktas total over 179.5", "sport": "basketball"}, b)
+    assert st(r) == "lost" and "taškų: 162" in r[1], r      # rungtynių totalas, ne komandos
 
 
 # ---------------------------------------------------------------- statistikos šaltiniai

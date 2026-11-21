@@ -667,6 +667,24 @@ class Auditor:
                         l.pop("note", None)
                         l["tries"] = 0
             self.d["settle_ver"] = 21
+        if self.d.get("settle_ver", 0) < 24:          # klaidingi: „vienos komandos“ paieška ir BTTS „Ne“ – perskaičiuojam
+            n = 0
+            for b in self.d["bets"]:
+                bad = [l for l in b["legs"] if "varžovas LiveScore" in str(l.get("detail") or "") or
+                       (l.get("status") in ("won", "lost") and (l.get("side") == "BTTS" or
+                        re.search(r"(?i)btts|abi komandos|both teams", str(l.get("pick") or ""))))]
+                if not bad:
+                    continue
+                for l in bad:
+                    l["status"], l["detail"], l["tries"] = "pending", None, 0
+                    l.pop("note", None)
+                b["status"], b["tries"], b["next"] = "pending", 0, 0
+                b.pop("vf", None)
+                n += 1
+            self.d["resettled_24"] = n
+            if self.d.get("settle_ver", 0) < 23:
+                self.d["settle_ver"] = 23
+            self.d["settle_ver_24"] = True
         if self.d.get("dup_ver", 0) < 1:              # kanalo įrašų kopijos jo diskusijų grupėje – išmetam (dvigubas skaičiavimas)
             ch = {}
             for b in self.d["bets"]:
@@ -702,6 +720,9 @@ class Auditor:
                         l.pop("note", None)
                         l["tries"] = 0
             self.d["settle_ver"] = 23
+        if self.d.get("settle_ver_24"):
+            self.d["settle_ver"] = 24
+            self.d.pop("settle_ver_24", None)
         self._keys = {(b["c"], b["mid"]) for b in self.d["bets"]}
         self._done, self._last_save, self._sum = [], 0, (0, None)
         self._ocr = False
