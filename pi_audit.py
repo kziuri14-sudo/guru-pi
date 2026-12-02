@@ -700,7 +700,7 @@ class Auditor:
                     b["status"], b["tries"], b["next"] = "pending", 0, 0
                     n += 1
             self.d["src_fix_2"] = n or -1
-        if not self.d.get("dc_fix_1"):               # „X arba lygiosios“ ir „Under“ tekste – perskaičiuojam klaidingus
+        if not self.d.get("dc_fix_2"):               # „X arba lygiosios“ ir „Under“ tekste – perskaičiuojam klaidingus
             n = 0
             dc = re.compile(r"(?i)\bor draw\b|\bdraw or\b|arba lygios|lygiosios arba|\b1x\b|\bx2\b|double chance|"
                             r"dviguba baigtis")
@@ -709,7 +709,7 @@ class Auditor:
                 for l in b["legs"]:
                     if l.get("status") not in ("won", "lost"):
                         continue
-                    pk, dt = _n(str(l.get("pick") or "")), str(l.get("detail") or "")
+                    pk, dt = str(l.get("pick") or "").lower().replace("ž", "z"), str(l.get("detail") or "")
                     if dc.search(str(l.get("pick") or "")) and "nepralaimėjo" not in dt:
                         bad.append(l)
                         continue
@@ -726,7 +726,7 @@ class Auditor:
                     b["status"], b["tries"], b["next"] = "pending", 0, 0
                     b.pop("vf", None)
                     n += 1
-            self.d["dc_fix_1"] = n or -1
+            self.d["dc_fix_2"] = n or -1
         if not self.d.get("period_fix_1"):           # „1-ą kėlinį“ buvo vertinta pagal visas rungtynes – perskaičiuojam
             n = 0
             for b in self.d["bets"]:
