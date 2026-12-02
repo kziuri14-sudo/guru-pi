@@ -2095,7 +2095,17 @@ ES_RE = re.compile(r"e-?sport|e-?soccer|e-?football|e-?futbol|cyber|fifa|ea ?fc|
                    r"adriatic|valkyrie|h2h gg|8 ?min|10 ?min|12 ?min", re.I)
 
 
+ES_OTHER = re.compile(r"\bmaps?\b|zemelap|\bkills?\b|\brounds?\b|counter.?strike|\bcs ?2\b|\bcsgo\b|dota|valorant|"
+                      r"league of legends|\blol\b|esports\b|gaming\b|thieves|\bvision\b|heroic|pyjamas|flyquest|"
+                      r"parivision|imperial|wildcard|\bnavi\b|natus vincere|faze|vitality|\bspirit\b|mouz|astralis|"
+                      r"fnatic|\bliquid\b|cloud9|\bg2\b|\bm80\b|\bnip\b|virtus.?pro|\bbig\b|eternal fire|furia|"
+                      r"\bmibr\b|\bpain\b|\bgamerlegion\b|\bsaw\b|\b3dmax\b|\bmonte\b|\bnemiga\b|\bbetboom\b")
+
+
 def is_esoccer(leg):
+    """E-futbolas (FIFA/EA FC su žaidėjų slapyvardžiais), bet NE CS2 / LoL / Dota (ten kiti šaltiniai)."""
+    if ES_OTHER.search(_fold(" ".join(str(leg.get(x) or "") for x in ("home", "away", "pick", "league", "market")))):
+        return False
     if re.search(r"\b(e-?sports?|esoccer|e-?sportas)\b", str(leg.get("sport") or ""), re.I):
         return True
     if ES_RE.search(f"{leg.get('league') or ''} {leg.get('sport') or ''}"):
