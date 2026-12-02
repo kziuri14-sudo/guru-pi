@@ -2136,6 +2136,8 @@ def _es_html(path, ttl):
     hit = _c.get(path)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
+    if time.time() < ES_STATE.get("off", 0):
+        return None                                       # svetainė neleidžia (403/429) – nekartojam, palaukiam
     req = urllib.request.Request(ES_BASE + path, headers={"User-Agent": HDR["User-Agent"], "Accept": "text/html",
                                                           "Accept-Language": "en"})
     try:
@@ -2144,6 +2146,8 @@ def _es_html(path, ttl):
     except urllib.error.HTTPError as e:
         h = "" if e.code == 404 else None
         ES_STATE["last"] = f"HTTP {e.code}"
+        if e.code in (403, 429):
+            ES_STATE["off"] = time.time() + 6 * 3600
     except Exception as e:
         ES_STATE["last"] = type(e).__name__
         return None
