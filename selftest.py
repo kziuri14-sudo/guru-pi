@@ -163,6 +163,20 @@ def find_prefers_unfinished_and_mislabeled_opponent():
 
 
 @test
+def double_chance_and_under_text():
+    e = ev("Beşiktaş", "Galatasaray", 1, 1, "soccer", datetime(2026, 11, 30, 19))
+    for p, t in (("Besiktas JK or Draw", "Besiktas JK"), ("Lygiosios arba Besiktas", "Lygiosios"), ("1X", None)):
+        assert st(R.evaluate({"home": "Besiktas JK", "away": "Galatasaray SK", "side": "Win", "team": t, "pick": p},
+                             e)) == "won", p
+    e2 = ev("Sporting CP", "Manchester United", 2, 1, "soccer", datetime(2026, 11, 25, 21))
+    assert st(R.evaluate({"home": "Sporting Lisbon", "away": "Manchester United", "side": "DC",
+                          "pick": "Lygiosios arba Manchester United"}, e2)) == "lost"
+    e3 = ev("Lecce", "Atalanta", 1, 2, "soccer", datetime(2026, 11, 30, 19))
+    assert st(R.evaluate({"home": "Lecce", "away": "Atalanta", "side": "Over", "line": 6, "pick": "Under 6 goals"},
+                         e3)) == "won"                   # AI suklydo dėl krypties – tekstas „Under“ svarbiau
+
+
+@test
 def btts_no_and_implausible_totals():
     e = ev("Bayern Munich", "FC Cologne", 1, 1, "soccer", datetime(2026, 11, 20, 21, 30))
     for p in ("No", "Ne", "BTTS - No", "NG"):
@@ -644,6 +658,32 @@ def apisports_handball():
         assert st(R.evaluate(leg, e)) == "won"
     finally:
         P._apis_day, P.CFG = od, ocfg
+
+
+@test
+def s365_player_props_national_team():
+    og = P._get
+    games = {"games": [{"id": 4761760, "startTime": "2026-11-26T18:00:00+02:00", "statusGroup": 4, "statusText": "Final",
+                        "homeCompetitor": {"id": 1, "name": "Lithuania", "score": 97},
+                        "awayCompetitor": {"id": 2, "name": "Serbia", "score": 78}}]}
+    game = {"game": {"members": [{"id": 82301433, "name": "Ignas Sargiūnas"}, {"id": 7, "name": "Augustas Marčiulionis"}],
+                     "homeCompetitor": {"lineups": {"members": [
+                         {"id": 82301433, "stats": [{"name": "Minutes", "value": "08:53"}, {"name": "Points", "value": "4"},
+                                                    {"name": "Rebounds", "value": "0"}, {"name": "3 Pointers", "value": "1/2"}]},
+                         {"id": 7, "stats": [{"name": "Minutes", "value": "27:00"}, {"name": "Assists", "value": "6"},
+                                             {"name": "Points", "value": "11"}]}]}},
+                     "awayCompetitor": {"lineups": {"members": []}}}}
+    P._get = lambda url, ttl=0: game if "/web/game/?" in url else games if "sports=2" in url and "26/11/2026" in url \
+        else {"games": []}
+    try:
+        leg = {"sport": "basketball", "home": "Lietuva", "away": "Serbija", "kickoff": "2026-11-26T18:00",
+               "created": "2026-11-26T12:00", "pick": "Augustas Marciulionis (LTU) daugiau 4,5 rezultatyvūs perdavimai",
+               "side": "Over", "line": 4.5, "subject": "Augustas Marciulionis"}
+        r = P.player_result(leg) if hasattr(P, "player_result") else None
+        pl = P._players_s365(leg)
+        assert pl and any(p["last"] == "sargiunas" and p["v"]["pts"] == 4 and p["v"]["3pm"] == 1 for p in pl), pl
+    finally:
+        P._get = og
 
 
 @test

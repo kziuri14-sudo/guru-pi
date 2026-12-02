@@ -148,9 +148,9 @@ def _players_el(stats):
 
 
 NFL_KEYS = (("rush_yds", r"begimo jard\w*|rushing yards?|rush yds|rushing yds|begim\w* jard"),
-            ("rec_yds", r"priemim\w* jard\w*|receiving yards?|rec yds|receiving yds"),
+            ("rec_yds", r"priemim\w* jard\w*|pagavim\w* jard\w*|receiving yards?|rec yds|receiving yds"),
             ("pass_yds", r"perdavim\w* jard\w*|passing yards?|pass yds|passing yds"),
-            ("rec", r"\breceptions?\b|priemim\w*(?! jard)|\bcatches\b"),
+            ("rec", r"\breceptions?\b|priemim\w*(?! jard)|pagavim\w*(?! jard)|\bcatches\b"),
             ("rush_att", r"rushing attempts?|carries|begimo bandym\w*"),
             ("pass_td", r"passing (td|touchdowns?)|perdavim\w* (td|tacdaun\w*)"),
             ("td", r"anytime (td|touchdown)|touchdown|tacdaun\w*|\btd\b"),
@@ -363,9 +363,60 @@ def _player_bet(leg):
                     return None, None, "rungtynės dar nesibaigė"
                 players, src = _players_espn(_get(f"{ESPN}/{path}/summary?event={ev['id']}", ttl=86400)), \
                     "ESPN " + path.split("/")[1].upper()
+        if players is None:                              # rinktinės (FIBA) ir kitos lygos – 365Scores protokolas
+            try:
+                r365 = _players_s365(leg)
+            except Exception:
+                r365 = None
+            if r365 == "live":
+                return None, None, "rungtynės dar nesibaigė"
+            if r365:
+                players, src = r365, "365Scores"
     if players is None:
         return None, None, "rungtynių su žaidėjų statistika nerasta"
     return _apply_players(leg, t, players, keys, line, side, src, LAB)
+
+
+S365_GAME = "https://webws.365scores.com/web/game/?appTypeId=5&langId=1&timezoneName=Europe/Vilnius&gameId={gid}"
+S365_PSTAT = {"Points": "pts", "Rebounds": "reb", "Assists": "ast", "Steals": "stl", "Blocks": "blk",
+              "Turnovers": "tov"}
+
+
+def _players_s365(leg):
+    """Krepšinio žaidėjų statistika iš 365Scores rungtynių centro (rinktinės, mažesnės lygos)."""
+    f = _s365_find(dict(leg, sport="basketball"))
+    if not f or f[2] != "basketball":
+        return None
+    g = f[0]
+    if g.get("statusGroup") != 4 and not re.search(r"(?i)ended|final|after", str(g.get("statusText"))):
+        return "live"
+    gm = (_get(S365_GAME.format(gid=g["id"]), ttl=86400) or {}).get("game") or {}
+    names = {m.get("id"): m.get("name") for m in gm.get("members") or []}
+    out = []
+    for side in ("homeCompetitor", "awayCompetitor"):
+        for p in ((gm.get(side) or {}).get("lineups") or {}).get("members") or []:
+            nm = names.get(p.get("id"))
+            if not nm:
+                continue
+            v, mins = {}, ""
+            for stt in p.get("stats") or []:
+                n_, val = stt.get("name"), str(stt.get("value") or "")
+                if n_ in S365_PSTAT:
+                    try:
+                        v[S365_PSTAT[n_]] = float(val)
+                    except ValueError:
+                        pass
+                elif n_ == "3 Pointers":
+                    try:
+                        v["3pm"] = float(val.split("/")[0])
+                    except ValueError:
+                        pass
+                elif n_ == "Minutes":
+                    mins = val
+            parts = _fold(nm).split()
+            out.append({"first": " ".join(parts[:-1]), "last": parts[-1] if parts else "",
+                        "played": bool(v) and mins not in ("", "0", "00:00", "0:00"), "v": v})
+    return out or None
 
 
 def _apply_players(leg, t, players, keys, line, side, src, labels):
@@ -1818,25 +1869,54 @@ def _utma_fights():
         return None
     UTMA_STATE["last"] = "ok"
     out, today = [], datetime.now().date()
+    cards = []
     for blk in h.split('<div class="l77-game ')[1:]:
         blk = blk[:4000]
-        names = [html.unescape(x).strip() for x in re.findall(r'class="l77-gt-name">([^<]+)<', blk)]
-        if len(names) < 2:
-            continue
-        m = re.search(r'l77-game-when"><b>\S+\s+([a-ząčęėįšųūž]+)\.?\s+(\d{1,2})</b>', blk)
-        d = None
-        if m:
-            mon = next((v for k, v in _LT_MON.items() if m.group(1).startswith(k)), None)
-            if mon:
-                d = date(today.year, mon, int(m.group(2)))
-                if d > today + timedelta(days=60):
-                    d = date(today.year - 1, mon, int(m.group(2)))
-        hw = bool(re.search(r'l77-gt--home is-win', blk))
-        aw = bool(re.search(r'l77-gt--away is-win', blk))
-        meth = re.search(r'l77-method[^"]*"><b>([^<]+)</b>', blk)
-        final = blk.startswith("is-final")
-        out.append((d, names[0], names[1], "h" if hw else "a" if aw else None, meth.group(1) if meth else "", final))
+        f = _utma_blk(blk, None, today)
+        if f:
+            out.append(f)
+            card = re.search(r'href="(/rezultatai/utma/\d+)"', blk)
+            if card and f[0] and today - timedelta(days=21) <= f[0] <= today + timedelta(days=1):
+                cards.append((card.group(1), f[0]))
+    for path, d in cards[:4]:                             # „visa kortelė“ – ir ne pagrindinės kovos (Cvetkovič – Avlasevičius)
+        hit = _c.get("utma" + path)
+        if hit and time.time() - hit[0] < (3600 if d >= today - timedelta(days=1) else 6 * 3600):
+            ch = hit[1]
+        else:
+            try:
+                req = urllib.request.Request("https://77.lt" + path, headers={
+                    "User-Agent": HDR.get("User-Agent", "Mozilla/5.0"), "Accept-Language": "lt"})
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    ch = r.read().decode("utf-8", "ignore")
+                _c["utma" + path] = (time.time(), ch)
+            except Exception as e:
+                UTMA_STATE["last"] = f"kortelė {path}: {type(e).__name__}"
+                continue
+        for blk in ch.split('<div class="l77-game ')[1:]:
+            f = _utma_blk(blk[:4000], d, today)
+            if f and not any(_fold(f[1]) == _fold(o[1]) and _fold(f[2]) == _fold(o[2]) for o in out):
+                out.append(f)
     return out
+
+
+def _utma_blk(blk, d, today):
+    names = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
+             for x in re.findall(r'class="l77-gt-name">(.*?)</span>', blk, re.S)]
+    names = [n.title() if n.isupper() else n for n in names if n]
+    if len(names) < 2:
+        return None
+    m = re.search(r'l77-game-when"><b>\S+\s+([a-ząčęėįšųūž]+)\.?\s+(\d{1,2})</b>', blk)
+    if m:
+        mon = next((v for k, v in _LT_MON.items() if m.group(1).startswith(k)), None)
+        if mon:
+            d = date(today.year, mon, int(m.group(2)))
+            if d > today + timedelta(days=60):
+                d = date(today.year - 1, mon, int(m.group(2)))
+    hw = bool(re.search(r'l77-gt--home is-win', blk))
+    aw = bool(re.search(r'l77-gt--away is-win', blk))
+    meth = re.search(r'l77-method[^"]*"><b>([^<]+)</b>', blk)
+    final = blk.startswith("is-final") or hw or aw
+    return (d, names[0], names[1], "h" if hw else "a" if aw else None, meth.group(1) if meth else "", final)
 
 
 def utma_event(leg):
@@ -1861,7 +1941,7 @@ def utma_event(leg):
             continue
         if d and not (c.date() - timedelta(days=2) <= d <= c.date() + timedelta(days=45)):
             continue                                      # kita tų pačių kovotojų kova
-        t = datetime.combine(d, datetime.min.time()) + timedelta(hours=19) if d else k
+        t = datetime.combine(d, datetime.min.time()) + timedelta(hours=23) if d else k   # kortelė eina iki ~23 h
         e = {"_t1": n1, "_t2": n2, "_sport": "mma", "_league": f"UTMA (77.lt){', ' + meth if meth else ''}",
              "_start": t, "_swapped": sw}
         if not final or not w:
@@ -1990,7 +2070,7 @@ def uniquetma_event(leg):
             break
     pd0, title0, txt0, url0 = both[-1]
     when = _uniq_date(title0 + " " + txt0, pd0)
-    t = datetime.combine(when, datetime.min.time()) + timedelta(hours=18) if when else k
+    t = datetime.combine(when, datetime.min.time()) + timedelta(hours=22) if when else k
     e = {"_t1": leg.get("home"), "_t2": leg.get("away"), "_sport": "mma", "_swapped": False, "_start": t,
          "_league": f"uniquetma.com, {_uniq_event_name(title0 + ' ' + txt0)}" + (f" {when:%m-%d}" if when else "")}
     if not win:

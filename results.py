@@ -57,7 +57,19 @@ ALIAS = {"psg": "paris saint germain", "man utd": "manchester united", "man city
          "leverkusen": "bayer leverkusen", "napoli": "ssc napoli", "roma": "as roma", "lazio": "ss lazio",
          "sporting": "sporting cp", "benfica": "sl benfica", "porto": "fc porto", "ajax": "ajax amsterdam",
          "psv": "psv eindhoven", "celtic": "celtic glasgow", "rangers": "glasgow rangers",
-         "uae": "united arab emirates", "north macedonia": "macedonia", "kiorfez": "korfez", "korfez basket": "korfez"}
+         "uae": "united arab emirates", "north macedonia": "macedonia", "kiorfez": "korfez", "korfez basket": "korfez",
+         # valstybės lietuviškai (rinktinių statymai)
+         "lietuva": "lithuania", "latvija": "latvia", "estija": "estonia", "suomija": "finland", "svedija": "sweden",
+         "norvegija": "norway", "danija": "denmark", "vokietija": "germany", "lenkija": "poland", "prancuzija": "france",
+         "ispanija": "spain", "italija": "italy", "anglija": "england", "skotija": "scotland", "airija": "ireland",
+         "portugalija": "portugal", "olandija": "netherlands", "nyderlandai": "netherlands", "belgija": "belgium",
+         "serbija": "serbia", "kroatija": "croatia", "slovenija": "slovenia", "graikija": "greece", "turkija": "turkiye",
+         "izraelis": "israel", "gruzija": "georgia", "ukraina": "ukraine", "cekija": "czechia", "slovakija": "slovakia",
+         "vengrija": "hungary", "austrija": "austria", "sveicarija": "switzerland", "rumunija": "romania",
+         "bulgarija": "bulgaria", "juodkalnija": "montenegro", "bosnija": "bosnia and herzegovina",
+         "bosnija ir hercegovina": "bosnia and herzegovina", "islandija": "iceland", "baltarusija": "belarus",
+         "kazachstanas": "kazakhstan", "albanija": "albania", "makedonija": "macedonia", "kosovas": "kosovo",
+         "jav": "united states", "kanada": "canada", "brazilija": "brazil", "argentina": "argentina"}
 _cache = {}
 WEB = None          # Raspberry priskiria: paieška internete (Google), kai kiti šaltiniai neturi
 
@@ -419,7 +431,9 @@ PLAYER_RE = re.compile(r"\b(assist\w*|rebound\w*|3 ?pt\w*|3 ?pointer\w*|three\w*
 BTTS_RE = re.compile(r"\bbtts\b|both teams? (to )?score|both to score|abi komandos (pelnys|imus|ives)|abi imus|\bgg\b|\bng\b")
 
 
-NOTLOSE_RE = re.compile(r"nepralaim|not lose|won'?t lose|wont lose|nepralosi|draw or win|win or draw")
+NOTLOSE_RE = re.compile(r"nepralaim|not lose|won'?t lose|wont lose|nepralosi|draw or win|win or draw|\bor draw\b|"
+                        r"\bdraw or\b|\barba lygios|\blygiosios arba\b|\blygiosios ar\b|\bx or\b|\bor x\b|"
+                        r"double chance (?!12)|dviguba baigtis (?!12)|\b1x\b|\bx2\b")
 
 
 def team_subject(b):
@@ -447,6 +461,14 @@ def evaluate(b, e):
         line = float(line) if line not in (None, "") else None
     except Exception:
         line = None
+    pk0 = _fold(b.get("pick"))
+    if line is not None and side in (None, "", "Over", "Under", "Total"):   # „Under 6 goals“ – kryptis iš teksto
+        un = re.search(r"\b(under|maziau|less|unders?)\b", pk0)
+        ov = re.search(r"\b(over|daugiau|more)\b", pk0)
+        if un and not ov:
+            side = "Under"
+        elif ov and not un:
+            side = "Over"
     sw = e.get("_swapped")
     sp = e["_sport"]
     period = _period_text(b)
@@ -502,6 +524,12 @@ def evaluate(b, e):
     if re.search(r"\bdnb\b|draw no bet|lygiosios\W{0,3}grazin|be lygiuju|lygiuju atveju grazin", pick) and \
             side not in ("Over", "Under", "BTTS", "DC"):
         side, line = "Spread", 0.0                         # DNB = fora 0: lygiosios – statymas grąžinamas
+    if side in ("Win", "DC") and NOTLOSE_RE.search(pick) and mine_home is None and b.get("home"):
+        rest = re.sub(r"\b(or|arba|draw|lygiosios|x|double chance|dviguba baigtis|nepralaim\w*)\b", " ", pick)
+        if re.search(r"\b1x\b", pick) or (same(b["home"], rest) and not same(b.get("away") or "", rest)):
+            mine_home = True                                # „Lygiosios arba Broendby“ – komanda iš teksto
+        elif re.search(r"\bx2\b", pick) or (b.get("away") and same(b["away"], rest) and not same(b["home"], rest)):
+            mine_home = False
     if side in ("Win", "DC") and NOTLOSE_RE.search(pick) and mine_home is not None:
         ok = (hs >= as_) if mine_home else (as_ >= hs)      # „nepralaimės“ = pergalė arba lygiosios (dviguba baigtis)
         return ("won" if ok else "lost"), f"rezultatas {shown}{extra} → nepralaimėjo: {'taip' if ok else 'ne'}"

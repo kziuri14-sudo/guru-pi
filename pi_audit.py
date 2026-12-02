@@ -685,6 +685,48 @@ class Auditor:
             if self.d.get("settle_ver", 0) < 23:
                 self.d["settle_ver"] = 23
             self.d["settle_ver_24"] = True
+        if not self.d.get("src_fix_2"):              # nauji šaltiniai: UTMA kortelės, 365 žaidėjų statistika, NFL pagavimo jardai
+            n = 0
+            rx = re.compile(r"žaidėjų statistika nerasta|neaišku, kokia NFL statistika|UTMA|uniquetma")
+            for b in self.d["bets"]:
+                bad = [l for l in b["legs"] if l.get("status") in ("unknown", "pending", None) and
+                       (rx.search(str(l.get("detail") or l.get("note") or "")) or
+                        (re.search(r"(?i)\bmma\b|kick|kikbok|boks", str(l.get("sport") or "")) and
+                         l.get("status") != "won"))]
+                if bad and str(b.get("t", ""))[:10] >= (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d"):
+                    for l in bad:
+                        l["status"], l["detail"], l["tries"] = "pending", None, 0
+                        l.pop("note", None)
+                    b["status"], b["tries"], b["next"] = "pending", 0, 0
+                    n += 1
+            self.d["src_fix_2"] = n or -1
+        if not self.d.get("dc_fix_1"):               # „X arba lygiosios“ ir „Under“ tekste – perskaičiuojam klaidingus
+            n = 0
+            dc = re.compile(r"(?i)\bor draw\b|\bdraw or\b|arba lygios|lygiosios arba|\b1x\b|\bx2\b|double chance|"
+                            r"dviguba baigtis")
+            for b in self.d["bets"]:
+                bad = []
+                for l in b["legs"]:
+                    if l.get("status") not in ("won", "lost"):
+                        continue
+                    pk, dt = _n(str(l.get("pick") or "")), str(l.get("detail") or "")
+                    if dc.search(str(l.get("pick") or "")) and "nepralaimėjo" not in dt:
+                        bad.append(l)
+                        continue
+                    m = re.search(r": (\d+(?:\.\d+)?) \(linija (\d+(?:\.\d+)?)\)", dt)
+                    un = re.search(r"\b(under|maziau|less)\b", pk)
+                    ov = re.search(r"\b(over|daugiau|more)\b", pk)
+                    if m and (un or ov) and not (un and ov):
+                        v, ln = float(m.group(1)), float(m.group(2))
+                        if v != ln and ((v > ln) == bool(ov)) != (l["status"] == "won"):
+                            bad.append(l)
+                for l in bad:
+                    l["status"], l["detail"], l["tries"] = "pending", None, 0
+                if bad:
+                    b["status"], b["tries"], b["next"] = "pending", 0, 0
+                    b.pop("vf", None)
+                    n += 1
+            self.d["dc_fix_1"] = n or -1
         if not self.d.get("period_fix_1"):           # „1-ą kėlinį“ buvo vertinta pagal visas rungtynes – perskaičiuojam
             n = 0
             for b in self.d["bets"]:
@@ -1279,7 +1321,7 @@ Jei tekste atsakymo nėra – {{"found": false}}.
                            "tools": [{"google_search": {}}], "generationConfig": {"temperature": 0}}).encode()
         pz = self.d.setdefault("web_mpause", {})
         for model in (self.cfg.get("gemini_web_models") or ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash",
-                                                            "gemini-2.5-flash-lite", "gemini-2.0-flash"]):
+                                                            "gemini-2.5-flash-lite"]):
             if pz.get(model, 0) > time.time():
                 continue                                   # šio modelio paieškos limitas – bandom kitą (kiekvienas turi savo)
             req = urllib.request.Request(
@@ -1991,6 +2033,8 @@ Jei tekste atsakymo nėra – {{"found": false}}.
                 "signal": [c for c, nm in self.d["chats"].items()
                            if any(_n(x) and _n(x) in _n(nm) for x in (self.cfg.get("groups") or []))],
                 "sofascore": (props.SOFA_STATE.get("last") if props else ""),
+                "src_state": ({"utma77": props.UTMA_STATE.get("last"), "uniquetma": props.UNIQ_STATE.get("last"),
+                               "efutbolas": props.ES_STATE.get("last")} if props else {}),
                 "apifootball": (props.APIS_STATE.get("last") if props else ""),
                 "s365": (props.S365_STATE.get("last") if props else ""),
                 "sportscore": (props.SPS_STATE.get("last") if props else ""),
